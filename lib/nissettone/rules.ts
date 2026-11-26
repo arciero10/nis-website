@@ -11,6 +11,8 @@ export type NissettoneBuyerType="PRIVATE"|"ORGANIZATION";
 export type NissettonePaymentStatus="PENDING"|"PAID"|"FAILED"|"REFUNDED"|"CANCELLED";
 export type NissettoneFulfillmentStatus="TO_PREPARE"|"PREPARING"|"READY_FOR_PICKUP"|"OUT_FOR_DELIVERY"|"COMPLETED"|"CANCELLED";
 export type NissettoneDocumentStatus="NOT_REQUESTED"|"REQUESTED"|"TO_REVIEW"|"ISSUED"|"NOT_DUE"|"CANCELLED";
+export type NissettoneOrderSource="ONLINE"|"MANUAL";
+export type NissettoneManualPaymentMethod="BANK_TRANSFER"|"CASH"|"OTHER";
 
 export function validNissettoneQuantity(value:number,available:number){return Number.isInteger(value)&&value>=1&&value<=NISSETTONE_MAX_QUANTITY&&value<=available;}
 export function nissettoneTotalCents(quantity:number,unitPriceCents=NISSETTONE_UNIT_PRICE_CENTS){if(!Number.isInteger(quantity)||quantity<1||!Number.isInteger(unitPriceCents)||unitPriceCents<1)throw new Error("Quantità o prezzo non validi.");return quantity*unitPriceCents;}

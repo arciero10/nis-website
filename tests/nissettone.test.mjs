@@ -11,6 +11,9 @@ const validationSource=(await source("../lib/nissettone/validation.ts")).replace
 const nameSource=await source("../lib/ticketing/name-format.ts");
 const validationCompiled=ts.transpileModule(`${nameSource}\nconst NISSETTONE_MAX_QUANTITY=250;\nconst isDeclaredRomeMunicipality=value=>value.trim().toLocaleLowerCase("it-IT")==="roma";\nconst deliveryAvailableForQuantity=quantity=>Number.isInteger(quantity)&&quantity>=5;\nconst addressVerificationFor=method=>method==="PICKUP"?"NOT_REQUIRED":"PENDING";\n${validationSource}`,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const validationRules=await import(`data:text/javascript;base64,${Buffer.from(validationCompiled).toString("base64")}`);
+const manualValidationSource=(await source("../lib/nissettone/manual-validation.ts")).replace(/^import .*;\r?\n/gm,"");
+const manualValidationCompiled=ts.transpileModule(`${nameSource}\n${manualValidationSource}`,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const manualValidationRules=await import(`data:text/javascript;base64,${Buffer.from(manualValidationCompiled).toString("base64")}`);
 const baseOrder={requestId:"11111111-1111-4111-8111-111111111111",quantity:1,firstName:"mARIA",lastName:"dE lUCA",email:"cliente@example.com",phone:"3331234567",deliveryMethod:"PICKUP",privacyAccepted:true,termsAccepted:true};
 
 test("NISSETTONE has one 52 EUR server-side price for every payment method",()=>{
@@ -199,6 +202,52 @@ test("inventory reservations and payment finalization are transactional and idem
   assert.match(repository,/Number\(amount\)\.toFixed\(2\)/);
   assert.match(repository,/stock_committed\+order\.quantity>product\.stock_total/);
   assert.match(repository,/ON CONFLICT DO NOTHING/);
+});
+
+test("manual NISSETTONE orders use the shared stock ledger without PayPal",async()=>{
+  const [repository,route,component,migration,validation]=await Promise.all([
+    source("../lib/nissettone/repository.ts"),
+    source("../app/api/nissettone/staff/orders/route.ts"),
+    source("../components/StaffNissettoneOrders.tsx"),
+    source("../migrations/031_nissettone_manual_orders.sql"),
+    source("../lib/nissettone/manual-validation.ts"),
+  ]);
+  assert.match(route,/role!=="SUPERADMIN"/);
+  assert.match(route,/createNissettoneManualOrder/);
+  assert.match(repository,/pg_advisory_xact_lock/);
+  assert.match(repository,/availableStock\(product\.stock_total,product\.stock_committed/);
+  assert.match(repository,/stock_committed=stock_committed\+\$2/);
+  assert.match(repository,/MANUAL_ORDER_CREATED/);
+  assert.match(repository,/order_source!=="MANUAL"/);
+  assert.doesNotMatch(repository.slice(repository.indexOf("createNissettoneManualOrder"),repository.indexOf("updateNissettoneManualPayment")),/createPayPalOrder|provider_order_id|provider_capture_id/);
+  assert.match(migration,/order_source TEXT NOT NULL DEFAULT 'ONLINE'/);
+  assert.match(migration,/manual_payment_method/);
+  assert.match(migration,/stock_released_at/);
+  assert.doesNotMatch(migration,/UPDATE nissettone_orders|DELETE FROM|DROP\s|TRUNCATE\s/i);
+  assert.match(validation,/paymentStatus==="PAID"/);
+  assert.match(component,/\+ NUOVO ORDINE/);
+  assert.match(component,/Nessuna transazione PayPal sarà generata/);
+});
+
+test("manual order validation accepts paid bank transfers and rejects invalid stock requests",()=>{
+  const valid=manualValidationRules.parseNissettoneManualOrderInput({requestId:"11111111-1111-4111-8111-111111111111",productId:"22222222-2222-4222-8222-222222222222",buyerType:"PRIVATE",firstName:"mARIA",lastName:"dE lUCA",email:"CLIENTE@EXAMPLE.COM",phone:"3331234567",quantity:2,unitPriceCents:5200,paymentMethod:"BANK_TRANSFER",paymentStatus:"PAID",paymentDate:"2026-11-26",paymentReference:"TRN-123",fulfillmentStatus:"TO_PREPARE",administrativeNotes:"Ordine ricevuto via email"});
+  assert.equal(valid.firstName,"Maria");
+  assert.equal(valid.lastName,"De Luca");
+  assert.equal(valid.email,"cliente@example.com");
+  assert.equal(valid.paymentMethod,"BANK_TRANSFER");
+  assert.equal(manualValidationRules.parseNissettoneManualOrderInput({...valid,quantity:251}),null);
+  assert.equal(manualValidationRules.parseNissettoneManualOrderInput({...valid,paymentStatus:"PAID",paymentDate:null}),null);
+});
+
+test("manual cancellation restores stock once and keeps an operator audit",async()=>{
+  const repository=await source("../lib/nissettone/repository.ts");
+  const update=repository.slice(repository.indexOf("export async function updateNissettoneOrder"),repository.indexOf("export async function updateNissettoneStock"));
+  assert.match(update,/row\.order_source==="MANUAL"&&input\.fulfillmentStatus==="CANCELLED"/);
+  assert.match(update,/!row\.stock_released_at/);
+  assert.match(update,/stock_committed=GREATEST\(0,stock_committed-\$2\)/);
+  assert.match(update,/stock_released_at=COALESCE\(stock_released_at,NOW\(\)\)/);
+  assert.match(update,/nissettone_inventory_movements[\s\S]*'REFUND'/);
+  assert.match(update,/nissettone_admin_audit/);
 });
 
 test("refunds restore inventory and duplicate webhooks cannot be processed twice",async()=>{
