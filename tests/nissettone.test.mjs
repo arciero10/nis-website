@@ -314,7 +314,7 @@ test("the official product images and public SEO route are wired",async()=>{
   for(const file of ["nissettone-01.jpeg","nissettone-2.jpeg","nissettone-3.jpeg"]){
     await access(new URL(`../public/images/nissettone/${file}`,import.meta.url));
   }
-  const [page,checkout,sitemap,site,styles]=await Promise.all([source("../app/nissettone/page.tsx"),source("../components/NissettoneCheckout.tsx"),source("../app/sitemap.ts"),source("../data/site.ts"),source("../app/globals.css")]);
+  const [page,checkout,sitemap,site,styles,content]=await Promise.all([source("../app/nissettone/page.tsx"),source("../components/NissettoneCheckout.tsx"),source("../app/sitemap.ts"),source("../data/site.ts"),source("../app/globals.css"),source("../data/nissettone.ts")]);
   assert.match(page,/Product/);
   assert.match(page,/NISSETTONE 2026/);
   assert.match(checkout,/nissettone-2\.jpeg/);
@@ -323,10 +323,31 @@ test("the official product images and public SEO route are wired",async()=>{
   assert.doesNotMatch(checkout,/nissettone-prodotto\.jpg/);
   assert.match(page,/nissettone-3\.jpeg/);
   assert.doesNotMatch(page,/nissettone-2026\.jpg/);
-  for(const project of ["Scuola Viva","Il Giardino Funzionale","NIS Care","Spirito NIS"])assert.match(page,new RegExp(project));
+  for(const project of ["Scuola Viva","Il Giardino Funzionale","NIS Care","Spirito NIS"])assert.match(content,new RegExp(project));
   assert.match(page,/Dona il Nissettone… sennò ti aspetta il siringone!/);
   assert.match(styles,/\.nissettone-hero\{min-height:520px!important/);
   assert.match(styles,/\.nissettone-project-grid/);
   assert.match(sitemap,/\/nissettone/);
   assert.match(site,/NISSETTONE/);
+});
+
+test("the Christmas campaign is session-scoped and reuses the official product flow",async()=>{
+  await access(new URL("../public/images/nissettone/video-spot.mp4",import.meta.url));
+  const [campaign,home,header,configuration,content]=await Promise.all([
+    source("../components/NissettoneCampaignHome.tsx"),
+    source("../app/page.tsx"),
+    source("../components/Header.tsx"),
+    source("../lib/nissettone/campaign.ts"),
+    source("../data/nissettone.ts"),
+  ]);
+  assert.match(campaign,/sessionStorage\.getItem\(SESSION_KEY\)/);
+  assert.match(content,/\/images\/nissettone\/video-spot\.mp4/);
+  assert.match(campaign,/muted=\{takeoverMuted\}/);
+  assert.match(campaign,/playsInline loop preload="metadata"/);
+  assert.match(campaign,/prefers-reduced-motion: reduce/);
+  assert.match(campaign,/href="\/nissettone"/);
+  assert.match(home,/getNissettoneProduct/);
+  assert.match(home,/NISSETTONE_UNIT_PRICE_CENTS/);
+  assert.match(header,/nav-nissettone/);
+  assert.match(configuration,/NISSETTONE_CAMPAIGN_ENABLED/);
 });
